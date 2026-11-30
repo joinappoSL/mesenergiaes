@@ -43,9 +43,9 @@ export function useGuardarAppoLead() {
 export function useImportarAppoLeads() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ leads, propietarioId }: { leads: NuevoAppoLead[]; propietarioId?: string }) => {
+    mutationFn: async ({ leads, propietarioId }: { leads: (NuevoAppoLead & { propietario_id?: string })[]; propietarioId?: string }) => {
       for (let i = 0; i < leads.length; i += 500) {
-        const lote = leads.slice(i, i + 500).map((l) => ({ ...l, ...(propietarioId ? { propietario_id: propietarioId } : {}) }));
+        const lote = leads.slice(i, i + 500).map((l) => ({ ...l, ...(l.propietario_id ? {} : propietarioId ? { propietario_id: propietarioId } : {}) }));
         const { error } = await supabase.from('appo_leads').insert(lote);
         if (error) throw error;
       }

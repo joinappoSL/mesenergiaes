@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calcularPerdidas, detectarColumnasAppo, filasAAppoLeads, packRecomendado, resumirAppo, type AppoLead } from './appo';
+import { colaLlamar, repartirAppo, telefonosDe, calcularPerdidas, detectarColumnasAppo, filasAAppoLeads, packRecomendado, resumirAppo, type AppoLead } from './appo';
 import { rellenarGuion } from './appoSpeech';
 
 describe('calcularPerdidas', () => {
@@ -70,5 +70,45 @@ describe('resumirAppo', () => {
 describe('rellenarGuion', () => {
   it('sustituye los datos y deja los que faltan', () => {
     expect(rellenarGuion('Hola {nombre}, soy {comercial}', { nombre: 'Ana' })).toBe('Hola Ana, soy {comercial}');
+  });
+});
+
+describe('CSV con señales de oportunidad', () => {
+  it('limpia «no verificado», el sufijo de razón social y usa la provincia como módulo', () => {
+    const r = filasAAppoLeads(
+      [
+        ['empresa', 'sector', 'teléfono', 'email_general', 'señales_de_oportunidad', 'puntuacion_1_5', 'provincia', 'redes'],
+        ['CLINICA DE PRUEBA — razón social no verificada', 'Salud · Fisioterapia', '942 00 00 01 / 600 000 002', 'no verificado', 'sin WhatsApp', '5', 'Cantabria', 'no verificado'],
+      ],
+      '',
+    );
+    expect(r.leads[0]).toMatchObject({ empresa: 'CLINICA DE PRUEBA', telefono: '942000001', email: '', redes: '', puntuacion: 5, provincia: 'Cantabria', modulo: 'Appo · Cantabria', nota: 'Tel. 2: 600000002', oportunidad: 'sin WhatsApp' });
+  });
+  it('separa varios teléfonos', () => {
+    expect(telefonosDe('+34 942 00 00 01; 600-000-002, 12345')).toEqual(['942000001', '600000002']);
+  });
+  it('reparte a partes iguales alternando por puntuación', () => {
+    const base = { provincia: 'A', sector: 'S' };
+    const rep = repartirAppo([5, 5, 5, 1, 1, 1].map((p) => ({ ...base, puntuacion: p })), ['x', 'y', 'z']);
+    for (const id of ['x', 'y', 'z']) expect(rep.filter((l) => l.propietario_id === id).map((l) => l.puntuacion)).toEqual([5, 1]);
+  });
+});
+
+describe('colaLlamar', () => {
+  const l = (id: string, estado: string, extra: object = {}) => ({ id, estado, puntuacion: null, proxima_llamada: null, ultimo_contacto_at: null, created_at: '2026-01-01', ...extra }) as unknown as AppoLead;
+  it('vencidos primero, luego pendientes por puntuación y los no contesta al final; los futuros no salen', () => {
+    const ahora = new Date('2026-11-30T10:00:00Z');
+    const cola = colaLlamar(
+      [
+        l('nc', 'no_contesta'),
+        l('p3', 'pendiente', { puntuacion: 3 }),
+        l('futuro', 'volver_a_llamar', { proxima_llamada: '2026-12-01T10:00:00Z' }),
+        l('p5', 'pendiente', { puntuacion: 5 }),
+        l('vencido', 'volver_a_llamar', { proxima_llamada: '2026-11-30T09:00:00Z' }),
+        l('cerrado', 'reunion'),
+      ],
+      ahora,
+    ).map((x) => x.id);
+    expect(cola).toEqual(['vencido', 'p5', 'p3', 'nc']);
   });
 });

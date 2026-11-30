@@ -1,9 +1,10 @@
-import { Calculator, CalendarCheck, FileSpreadsheet, MessageSquareQuote, Pencil, Plus, Search, Tag, Trash2, Upload } from 'lucide-react';
+import { Calculator, CalendarCheck, Phone, FileSpreadsheet, MessageSquareQuote, Pencil, Plus, Search, Tag, Trash2, Upload } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { usePerfil } from '@/auth/AuthProvider';
 import { usePermisos } from '@/auth/permisos';
 import { FormAppoLead } from '@/components/appo/FormAppoLead';
+import { LlamarAppo } from '@/components/appo/LlamarAppo';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -23,6 +24,7 @@ import {
   MODULOS_APPO,
   PACKS,
   packRecomendado,
+  repartirAppo,
   resumirAppo,
   type AppoLead,
   type EstadoAppo,
@@ -34,7 +36,7 @@ import { leerHojas } from '@/lib/leadsExcel';
 import { norm } from '@/lib/leads';
 import { mensajeError } from '@/lib/utils';
 
-type Pestana = 'leads' | 'speech' | 'calculadora' | 'precios';
+type Pestana = 'llamar' | 'leads' | 'speech' | 'calculadora' | 'precios';
 
 function Cifra({ titulo, valor, detalle }: { titulo: string; valor: string | number; detalle?: string }) {
   return (
@@ -205,10 +207,12 @@ function Precios() {
   );
 }
 
-function ImportarAppo({ open, onClose, existentes, propietarioId }: { open: boolean; onClose: () => void; existentes: Set<string>; propietarioId?: string }) {
+function ImportarAppo({ open, onClose, existentes, personas, yo }: { open: boolean; onClose: () => void; existentes: Set<string>; personas: { id: string; nombre: string }[]; yo: string }) {
   const importar = useImportarAppoLeads();
   const ref = useRef<HTMLInputElement>(null);
   const [modulo, setModulo] = useState('');
+  const [elegidas, setElegidas] = useState<string[]>([yo]);
+  const [archivo, setArchivo] = useState('');
   const [prev, setPrev] = useState<{ leads: NuevoAppoLead[]; descartadas: number; repetidas: number } | null>(null);
 
   async function leer(files: FileList | null) {
@@ -216,39 +220,62 @@ function ImportarAppo({ open, onClose, existentes, propietarioId }: { open: bool
     try {
       const hojas = await leerHojas([...files]);
       const filas = hojas.flatMap((h, i) => (i === 0 ? h : h.slice(1)));
+      setArchivo([...files].map((f) => f.name).join(', '));
       setPrev(filasAAppoLeads(filas, modulo.trim(), existentes));
     } catch (e) {
       toast.error(mensajeError(e));
     }
   }
 
+  function cerrar() {
+    setPrev(null);
+    setArchivo('');
+    onClose();
+  }
+
   async function confirmar() {
     if (!prev?.leads.length) return;
+    if (!elegidas.length) return toast.error('Elige al menos una persona.');
     try {
-      const n = await importar.mutateAsync({ leads: prev.leads.map((l) => ({ ...l, modulo: modulo.trim() })), propietarioId });
-      toast.success(`${n} leads de Appo importados`);
-      setPrev(null);
-      onClose();
+      const conModulo = prev.leads.map((l) => ({ ...l, modulo: modulo.trim() || l.modulo }));
+      const n = await importar.mutateAsync({ leads: repartirAppo(conModulo, elegidas) });
+      toast.success(elegidas.length > 1 ? `${n} leads importados y repartidos entre ${elegidas.length} personas` : `${n} leads de Appo importados`);
+      cerrar();
     } catch (e) {
       toast.error(mensajeError(e));
     }
   }
 
+  const porPersona = prev && elegidas.length ? Math.floor(prev.leads.length / elegidas.length) : 0;
+
   return (
     <Modal
       open={open}
-      onClose={() => { setPrev(null); onClose(); }}
+      onClose={cerrar}
       title="Importar leads de Appo"
-      description="Excel o CSV con columnas como Empresa, Teléfono, Email, Web, Sector y Ciudad."
-      footer={<><Button variant="secondary" onClick={() => { setPrev(null); onClose(); }}>Cancelar</Button><Button icon={<Upload className="h-4 w-4" />} disabled={!prev?.leads.length} loading={importar.isPending} onClick={confirmar}>Importar {prev?.leads.length ?? ''}</Button></>}
+      description="Excel o CSV con columnas como empresa, teléfono, email, web, sector, ciudad, provincia, puntuación y señales de oportunidad."
+      footer={<><Button variant="secondary" onClick={cerrar}>Cancelar</Button><Button icon={<Upload className="h-4 w-4" />} disabled={!prev?.leads.length} loading={importar.isPending} onClick={confirmar}>Importar {prev?.leads.length ?? ''}</Button></>}
     >
       <div className="space-y-3">
-        <Field label="Nombre del módulo"><Input value={modulo} onChange={(e) => setModulo(e.target.value)} placeholder="Appo · Clínicas Barcelona" /></Field>
+        <Field label="Nombre del módulo" hint="Vacío: un módulo por provincia (p. ej. «Appo · Cantabria»)."><Input value={modulo} onChange={(e) => setModulo(e.target.value)} placeholder="Appo · Norte" /></Field>
+        {personas.length > 1 && (
+          <Field label="Repartir a partes iguales entre">
+            <div className="flex flex-wrap gap-2">
+              {personas.map((u) => (
+                <label key={u.id} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-1.5 text-sm">
+                  <input type="checkbox" checked={elegidas.includes(u.id)} onChange={(e) => setElegidas(e.target.checked ? [...elegidas, u.id] : elegidas.filter((x) => x !== u.id))} style={{ accentColor: APPO_TURQUESA }} />
+                  {u.nombre}
+                </label>
+              ))}
+            </div>
+          </Field>
+        )}
         <input ref={ref} type="file" accept=".xlsx,.xls,.csv,.zip" multiple className="hidden" onChange={(e) => { void leer(e.target.files); e.target.value = ''; }} />
-        <Button variant="secondary" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => ref.current?.click()}>Elegir Excel</Button>
+        <Button variant="secondary" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => ref.current?.click()}>{archivo ? 'Cambiar archivo' : 'Elegir Excel o CSV'}</Button>
+        {archivo && <p className="truncate text-xs text-slate-500">{archivo}</p>}
         {prev && (
           <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
-            <b>{prev.leads.length}</b> leads listos. {prev.descartadas > 0 && `${prev.descartadas} sin empresa o sin teléfono ni email. `}{prev.repetidas > 0 && `${prev.repetidas} repetidos (ya estaban).`}
+            <b>{prev.leads.length}</b> leads listos{elegidas.length > 1 ? <>, unos <b>{porPersona}</b> por persona (alternando por puntuación)</> : ''}. {prev.descartadas > 0 && `${prev.descartadas} sin empresa o sin teléfono ni email. `}{prev.repetidas > 0 && `${prev.repetidas} repetidos (ya estaban o duplicados en el archivo).`}
           </p>
         )}
       </div>
@@ -256,7 +283,7 @@ function ImportarAppo({ open, onClose, existentes, propietarioId }: { open: bool
   );
 }
 
-function Leads() {
+function Leads({ vista }: { vista: 'llamar' | 'lista' }) {
   const perfil = usePerfil();
   const p = usePermisos();
   const q = useAppoLeads();
@@ -274,9 +301,15 @@ function Leads() {
   const todos = useMemo(() => (q.data ?? []).filter((l) => !persona || l.propietario_id === persona), [q.data, persona]);
   const resumen = useMemo(() => resumirAppo(todos), [todos]);
   const modulos = useMemo(() => [...new Set(todos.map((l) => l.modulo).filter(Boolean))].sort(), [todos]);
-  const existentes = useMemo(() => new Set((q.data ?? []).filter((l) => l.propietario_id === (persona || perfil.id)).map((l) => l.telefono || l.email).filter(Boolean)), [q.data, persona, perfil.id]);
+  const existentes = useMemo(() => new Set((q.data ?? []).map((l) => l.telefono || l.email).filter(Boolean)), [q.data]);
+  const personasImport = useMemo(() => {
+    const activos = (perfiles.data ?? []).filter((u) => u.activo && u.rol !== 'admin' && u.rol !== 'backoffice');
+    const lista = p.esGestor ? activos : p.esJefe ? activos.filter((u) => u.id === perfil.id || (perfil.equipo_id && u.equipo_id === perfil.equipo_id)) : activos.filter((u) => u.id === perfil.id);
+    const conYo = lista.some((u) => u.id === perfil.id) ? lista : [perfil, ...lista];
+    return conYo.map((u) => ({ id: u.id, nombre: nombreCompleto(u) }));
+  }, [perfiles.data, p.esGestor, p.esJefe, perfil]);
   const proximas = useMemo(
-    () => todos.filter((l) => l.estado === 'auditoria' && l.auditoria_at && new Date(l.auditoria_at) >= new Date(Date.now() - 3600_000)).sort((a, b) => a.auditoria_at!.localeCompare(b.auditoria_at!)).slice(0, 5),
+    () => todos.filter((l) => (l.estado === 'auditoria' || l.estado === 'reunion') && l.auditoria_at && new Date(l.auditoria_at) >= new Date(Date.now() - 3600_000)).sort((a, b) => a.auditoria_at!.localeCompare(b.auditoria_at!)).slice(0, 5),
     [todos],
   );
   const filas = useMemo(() => {
@@ -299,9 +332,23 @@ function Leads() {
         <Cifra titulo="Cuotas cerradas" valor={euros(resumen.mrr)} detalle={`al mes · altas ${euros(resumen.altas)}`} />
       </div>
 
+      {vista === 'llamar' ? (
+        <>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {(p.esGestor || p.esJefe) && (
+              <Select className="w-auto" value={persona || perfil.id} onChange={(e) => setPersona(e.target.value === perfil.id ? '' : e.target.value)} aria-label="Cartera">
+                {personasImport.map((u) => <option key={u.id} value={u.id}>{u.id === perfil.id ? `Mis leads (${u.nombre})` : `Leads de ${u.nombre}`}</option>)}
+              </Select>
+            )}
+            <Button variant="secondary" icon={<Upload className="h-4 w-4" />} onClick={() => setImp(true)}>Importar Excel o CSV</Button>
+          </div>
+          <LlamarAppo leads={(q.data ?? []).filter((l) => l.propietario_id === (persona || perfil.id))} onFicha={(l) => { setEditar(l); setForm(true); }} />
+        </>
+      ) : (
+      <>
       {proximas.length > 0 && (
         <Card className="p-4">
-          <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold" style={{ color: APPO_AZUL }}><CalendarCheck className="h-4 w-4" /> Próximas auditorías</h3>
+          <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold" style={{ color: APPO_AZUL }}><CalendarCheck className="h-4 w-4" /> Próximas reuniones y auditorías</h3>
           <ul className="divide-y divide-slate-100 text-sm">
             {proximas.map((l) => (
               <li key={l.id} className="flex cursor-pointer items-center justify-between gap-3 py-2 hover:bg-slate-50" onClick={() => { setEditar(l); setForm(true); }}>
@@ -331,7 +378,7 @@ function Leads() {
             {(perfiles.data ?? []).filter((u) => u.activo).map((u) => <option key={u.id} value={u.id}>{nombreCompleto(u)}</option>)}
           </Select>
         )}
-        <Button variant="secondary" icon={<Upload className="h-4 w-4" />} onClick={() => setImp(true)}>Importar Excel</Button>
+        <Button variant="secondary" icon={<Upload className="h-4 w-4" />} onClick={() => setImp(true)}>Importar Excel o CSV</Button>
         <Button icon={<Plus className="h-4 w-4" />} onClick={() => { setEditar(null); setForm(true); }}>Añadir lead</Button>
       </Card>
 
@@ -353,7 +400,7 @@ function Leads() {
             <tbody className="divide-y divide-slate-100">
               {filas.slice(0, 500).map((l) => (
                 <tr key={l.id} className="cursor-pointer transition hover:bg-slate-50" onClick={() => { setEditar(l); setForm(true); }}>
-                  <td className="px-4 py-2.5"><span className="font-semibold text-navy-900">{l.empresa}</span><span className="block text-xs text-slate-400">{[l.sector, l.ciudad, l.modulo].filter(Boolean).join(' · ')}</span></td>
+                  <td className="px-4 py-2.5"><span className="font-semibold text-navy-900">{l.empresa}</span><span className="block text-xs text-slate-400">{l.puntuacion ? `${'★'.repeat(l.puntuacion)} · ` : ''}{[l.sector, l.ciudad, l.modulo].filter(Boolean).join(' · ')}</span></td>
                   <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{l.telefono ? telefono(l.telefono) : l.email || '—'}</td>
                   <td className="px-4 py-2.5"><Badge className={ESTADOS_APPO[l.estado].clase}>{ESTADOS_APPO[l.estado].etiqueta}</Badge></td>
                   <td className="whitespace-nowrap px-4 py-2.5 text-slate-600">{l.auditoria_at ? fechaHora(l.auditoria_at) : '—'}</td>
@@ -371,15 +418,17 @@ function Leads() {
         )}
         {filas.length > 500 && <p className="p-3 text-center text-xs text-slate-500">Se muestran 500 de {filas.length}. Usa la búsqueda o los filtros.</p>}
       </Card>
+      </>
+      )}
 
       <FormAppoLead open={form} onClose={() => setForm(false)} editar={editar} modulo={modulo} propietarioId={persona || undefined} />
-      <ImportarAppo open={imp} onClose={() => setImp(false)} existentes={existentes} propietarioId={persona || undefined} />
+      <ImportarAppo open={imp} onClose={() => setImp(false)} existentes={existentes} personas={personasImport} yo={persona || perfil.id} />
     </div>
   );
 }
 
 export function AppoPage() {
-  const [pestana, setPestana] = useState<Pestana>('leads');
+  const [pestana, setPestana] = useState<Pestana>('llamar');
   return (
     <div>
       <CabeceraAppo />
@@ -389,14 +438,15 @@ export function AppoPage() {
         value={pestana}
         onChange={setPestana}
         tabs={[
-          { value: 'leads', label: <><Tag className="h-3.5 w-3.5" /> Leads y auditorías</> },
+          { value: 'llamar', label: <><Phone className="h-3.5 w-3.5" /> Llamar</> },
+          { value: 'leads', label: <><Tag className="h-3.5 w-3.5" /> Lista y auditorías</> },
           { value: 'speech', label: <><MessageSquareQuote className="h-3.5 w-3.5" /> Speech</> },
           { value: 'calculadora', label: <><Calculator className="h-3.5 w-3.5" /> Calculadora</> },
           { value: 'precios', label: <><FileSpreadsheet className="h-3.5 w-3.5" /> Packs y precios</> },
         ]}
       />
       </div>
-      {pestana === 'leads' && <Leads />}
+      {(pestana === 'llamar' || pestana === 'leads') && <Leads vista={pestana === 'llamar' ? 'llamar' : 'lista'} />}
       {pestana === 'speech' && <Speech />}
       {pestana === 'calculadora' && <Calculadora />}
       {pestana === 'precios' && <Precios />}
