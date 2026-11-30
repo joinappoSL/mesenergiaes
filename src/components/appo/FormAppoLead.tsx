@@ -132,6 +132,14 @@ export function FormAppoLead({ open, onClose, editar, modulo, propietarioId }: P
         </>
       }
     >
+      {editar && (editar.oportunidad || editar.puntuacion || editar.redes) && (
+        <div className="mb-4 rounded-2xl border-l-4 border-[#26B9CC] bg-slate-50 p-3 text-sm text-slate-700">
+          {editar.puntuacion ? <p className="font-semibold text-[#0E4D9D]">{'★'.repeat(editar.puntuacion)}{'☆'.repeat(5 - editar.puntuacion)} · prioridad {editar.puntuacion}/5{editar.provincia ? ` · ${editar.provincia}` : ''}</p> : null}
+          {editar.oportunidad && <p className="mt-1">{editar.oportunidad}</p>}
+          {editar.redes && <p className="mt-1 text-xs text-slate-500">Redes: {editar.redes}</p>}
+          {editar.llamadas > 0 && <p className="mt-1 text-xs text-slate-500">{editar.llamadas} llamadas</p>}
+        </div>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Empresa" required><Input value={f.empresa} onChange={(e) => set('empresa', e.target.value)} autoFocus /></Field>
         <Field label="Estado">
